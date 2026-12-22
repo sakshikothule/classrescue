@@ -1,0 +1,100 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClassRescue</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14213d;--line:#d5deea}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:var(--ink);font:16px/1.5 'Atkinson Hyperlegible',sans-serif}
+header{background:var(--ink);color:#fff;padding:18px 16px}header>div,main{max-width:960px;margin:auto}h1{margin:0}h2{font-size:1.1rem;margin:0 0 10px}
+main{padding:16px}section{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}input,select,textarea{font:inherit;padding:10px;border:1px solid #8a9bb5;border-radius:6px}
+#text{flex:1;min-width:220px}textarea{width:100%}button,.btn{font:inherit;padding:9px 14px;border:1px solid var(--ink);border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;text-decoration:none}
+.alt{background:#fff;color:var(--ink)}button:disabled{opacity:.5}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:520px}th,td{border:1px solid var(--line);padding:10px;text-align:left;vertical-align:top}
+.changed{background:#ffe766}.unfixed{background:#ffc9c2}.old{text-decoration:line-through;opacity:.55}
+.x{background:none;color:var(--ink);border:0;float:right;padding:0 4px}#msg{font-weight:700}#proposal{border:2px solid #c99700}
+</style>
+<header><div><h1>ClassRescue</h1>Say what went wrong. Review the fix. Send the notice.</div></header><main>
+<section><div class="row"><input id="text" aria-label="What went wrong?" placeholder="Patil sir is on leave after 11"><button class="alt" id="mic">Speak</button><button id="go">Find a fix</button></div>
+<div class="row" id="chips"></div><p id="msg" role="status"></p></section>
+<section id="proposal" hidden><h2>Proposed fix (not saved yet)</h2><ul id="plan"></ul><button id="apply">Apply fix</button> <button class="alt" id="cancel">Discard</button></section>
+<section><h2>Today’s timetable</h2><div class="scroll"><table id="table"></table></div><p>Yellow: changed. Red: could not be fixed.</p><p id="stats"></p>
+<div class="row"><button class="alt" id="undo">Undo last step</button><button class="alt" id="reset">Reset day</button></div>
+<details><summary>Add a class</summary><div class="row"><select id="slot"><option value="10">10–11</option><option value="11">11–12</option><option value="12">12–1</option></select><input id="cls" placeholder="Class, e.g. SY-B"><input id="subject" placeholder="Subject"><select id="teacher"></select><select id="room"></select><button id="add">Add class</button></div></details></section>
+<section><h2>Why these changes</h2><ul id="why"></ul></section>
+<section><h2>Notice for students</h2><textarea id="notice" rows="5" readonly></textarea><div class="row"><button id="copy">Copy notice</button><a class="btn alt" id="wa" target="_blank" rel="noopener">Share on WhatsApp</a></div></section>
+<section><h2>Activity log</h2><ul id="log"></ul></section></main>
+<script>
+const $ = id => document.getElementById(id);
+const T = {10:'10–11', 11:'11–12', 12:'12–1'};
+const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let state, proposal, pending = '';
+
+async function api(path, body) {
+  const res = await fetch('/api/' + path, body && {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+const list = (items, empty) => items.join('') || `<li>${empty}</li>`;
+const reason = c => `<li><b>${esc(c.head)}</b>: ${esc(c.why)}</li>`;
+
+function render() {
+  const all = [...state.base, ...state.tt];
+  const classes = [...new Set(all.map(e => e.cls))];
+  $('table').innerHTML = '<tr><th>Class</th>' + Object.values(T).map(t => `<th>${t}</th>`).join('') + '</tr>' +
+    classes.map(c => `<tr><th>${esc(c)}</th>` + [10,11,12].map(s => {
+      const e = state.tt.find(x => x.cls === c && x.slot === s);
+      if (e) return `<td class="${e.unfixed ? 'unfixed' : e.changed ? 'changed' : ''}">${state.blocks.length ? '' : `<button class="x" data-id="${e.id}" aria-label="Remove class">×</button>`}<b>${esc(e.subject)}</b><br>${esc(e.teacher)}, ${esc(e.room)}${e.unfixed ? '<br>Not fixed' : ''}</td>`;
+      const moved = state.base.find(x => x.cls === c && x.slot === s && state.tt.some(n => n.id === x.id && n.slot !== s));
+      return moved ? `<td class="old">${esc(moved.subject)} (moved)</td>` : '<td></td>';
+    }).join('') + '</tr>').join('');
+  $('why').innerHTML = list(state.changes.map(reason), 'No changes yet.');
+  $('log').innerHTML = list(state.history.map(h => `<li>${new Date(h.at).toLocaleTimeString()}: ${esc(h.message)}</li>`), 'Nothing yet.');
+  $('stats').textContent = `${state.tt.filter(e => e.changed && !e.unfixed).length} rescued, ${state.tt.filter(e => e.unfixed).length} unfixed, clash-free.`;
+  const lines = Object.values(state.notices);
+  $('notice').value = lines.length ? `Timetable update, ${new Date().toLocaleDateString('en-IN')}\n${lines.join('\n')}` : '';
+  $('wa').href = 'https://wa.me/?text=' + encodeURIComponent($('notice').value);
+  $('wa').hidden = !lines.length;
+  for (const k of ['teacher','room']) $(k).innerHTML = state[k + 's'].map(v => `<option>${esc(v)}</option>`).join('');
+}
+// one wrapper for every action: busy state, errors, redraw
+async function run(work) {
+  const buttons = ['go','apply','undo','reset','add'].map($);
+  buttons.forEach(b => b.disabled = true);
+  try { await work(); } catch (e) { $('msg').textContent = e.message; }
+  finally { buttons.forEach(b => b.disabled = false); }
+}
+const discard = () => { proposal = null; $('proposal').hidden = true; };
+const update = (path, body) => run(async () => { state = await api(path, body); discard(); $('msg').textContent = 'Saved.'; render(); });
+
+$('go').onclick = () => run(async () => {
+  const text = $('text').value.trim(); if (!text) return;
+  const message = pending ? `${pending}. Clarification: ${text}` : text;
+  discard(); $('msg').textContent = 'Reading your message…';
+  const parsed = await api('parse', {message});
+  $('text').value = '';
+  if (parsed.clarification) { pending = message; $('msg').textContent = parsed.clarification; return; }
+  pending = '';
+  proposal = {items: parsed.items, message, version: state.version};
+  const result = await api('preview', proposal);
+  $('plan').innerHTML = list(result.changes.map(reason), 'No classes affected. Apply to remember this absence.');
+  $('proposal').hidden = false;
+  $('msg').textContent = 'Understood: ' + parsed.items.map(i => `${i.name} unavailable ${i.from}:00 to ${i.to}:00`).join(', ');
+});
+$('apply').onclick = () => update('apply', proposal);
+$('cancel').onclick = discard;
+$('undo').onclick = () => update('undo', {});
+$('reset').onclick = () => update('reset', {});
+$('add').onclick = () => update('class', {slot: +$('slot').value, cls: $('cls').value, subject: $('subject').value, teacher: $('teacher').value, room: $('room').value});
+$('table').onclick = e => { if (e.target.dataset.id) update('class', {remove: +e.target.dataset.id}); };
+$('text').onkeydown = e => { if (e.key === 'Enter' && !$('go').disabled) $('go').click(); };
+$('copy').onclick = () => navigator.clipboard.writeText($('notice').value);
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+$('mic').hidden = !Speech;
+$('mic').onclick = () => { const r = new Speech(); r.lang = 'en-IN'; r.onresult = e => $('text').value = e.results[0][0].transcript; r.onerror = () => $('msg').textContent = 'Microphone not available. Type instead.'; r.start(); };
+['Patil sir is on leave after 11','Lab 2 PCs are down today','Sir won’t be coming'].forEach(t => {
+  const b = document.createElement('button'); b.className = 'alt'; b.textContent = t;
+  b.onclick = () => $('text').value = t; $('chips').append(b);
+});
+run(async () => { state = await api('state'); render(); });
+</script></html>

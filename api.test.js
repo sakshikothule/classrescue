@@ -1,0 +1,20 @@
+process.env.DB_FILE = ':memory:';
+const assert = require('assert');
+const server = require('./server.js').listen(0, async () => {
+  const url = `http://localhost:${server.address().port}/api/`;
+  const call = async (p, b) => (await fetch(url + p, b && {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b)})).json();
+  const leave = [{type:'teacher', name:'Patil', from:11, to:13}];
+  let s = await call('state');
+  assert((await call('preview', {items: leave, version: s.version})).changes.length === 1);
+  assert((await call('state')).version === 0);
+  s = await call('apply', {items: leave, version: 0, message: 'Patil leave'});
+  s = await call('apply', {items: [{type:'room', name:'Lab 2', from:10, to:13}], version: s.version});
+  assert(s.tt.find(e => e.id === 2).slot === 12 && Object.keys(s.notices).length === 2);
+  assert((await call('apply', {items: leave, version: 0})).error);
+  assert((await call('class', {remove: 1})).error);
+  s = await call('undo', {}); assert(s.tt.find(e => e.id === 2).slot === 11);
+  await call('reset', {});
+  assert((await call('class', {slot:10, cls:'SY-B', subject:'OS', teacher:'Patil', room:'303'})).error.includes('Clash'));
+  s = await call('class', {slot:10, cls:'SY-B', subject:'OS', teacher:'Joshi', room:'303'}); assert(s.tt.length === 5);
+  console.log('API tests passed'); server.close();
+});

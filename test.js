@@ -1,0 +1,12 @@
+const assert = require('assert');
+const {DATA, repair} = require('./public/engine.js');
+const patil = {type:'teacher', name:'Patil', from:11, to:13};
+const lab2 = {type:'room', name:'Lab 2', from:10, to:13};
+const a = repair(DATA.timetable, [patil]);
+assert(a.problems.length === 0 && a.changes.length === 1 && a.changes[0].ok);
+const b = repair(a.timetable, [patil, lab2]);
+const lab = b.timetable.find(e => e.id === 2);
+assert(b.problems.length === 0 && lab.slot === 12 && lab.room === 'Lab 1');
+const c = repair(DATA.timetable, [lab2, {type:'room', name:'Lab 1', from:10, to:13}]);
+assert(c.changes[0].ok === false);
+console.log(a.changes[0].notice); console.log(b.changes[0].notice); console.log('All tests passed');

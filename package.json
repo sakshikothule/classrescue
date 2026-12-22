@@ -1,0 +1,1 @@
+{"name":"classrescue","version":"1.0.0","scripts":{"start":"node server.js","test":"node test.js && node api.test.js"},"dependencies":{"express":"^4.21.2"},"engines":{"node":">=22.13"}}
